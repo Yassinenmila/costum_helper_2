@@ -1,33 +1,59 @@
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.historique.models import Historique
+from .models import Historique
 
 
 class HistoriqueRepository:
-    def __init__(self, db: Session):
+
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def get_by_id(
+    async def create(
+        self,
+        historique_data: dict
+    ) -> Historique:
+
+        historique = Historique(**historique_data)
+
+        self.db.add(historique)
+        await self.db.commit()
+        await self.db.refresh(historique)
+
+        return historique
+
+    async def get_by_id(
         self,
         historique_id: int
     ) -> Historique | None:
-        return self.db.get(Historique, historique_id)
 
-    def get_by_colis_id(
+        result = await self.db.execute(
+            select(Historique).where(
+                Historique.id == historique_id
+            )
+        )
+
+        return result.scalar_one_or_none()
+
+    async def get_all(self) -> list[Historique]:
+        result = await self.db.execute(
+            select(Historique).order_by(
+                Historique.date_changement.desc()
+            )
+        )
+
+        return list(result.scalars().all())
+
+    async def get_by_colis_id(
         self,
         colis_id: int
     ) -> list[Historique]:
-        statement = (
+
+        result = await self.db.execute(
             select(Historique)
             .where(Historique.colis_id == colis_id)
             .order_by(Historique.date_changement.desc())
         )
-        return list(self.db.scalars(statement).all())
 
-    def create(self, historique_data: dict) -> Historique:
-        historique = Historique(**historique_data)
-        self.db.add(historique)
-        self.db.flush()
-        return historique
+        return list(result.scalars().all())

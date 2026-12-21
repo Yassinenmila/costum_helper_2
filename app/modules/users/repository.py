@@ -1,49 +1,66 @@
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.users.models import User
+from .models import User
 
 
 class UserRepository:
 
-    def __init__(self, db: Session):
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    # Récupérer un utilisateur par son ID
-    def get_by_id(self, user_id: int) -> User | None:
-        statement = select(User).where(User.id == user_id)
-        return self.db.scalar(statement)
-
-    # Récupérer un utilisateur par son email
-    def get_by_email(self, email: str) -> User | None:
-        statement = select(User).where(User.email == email)
-        return self.db.scalar(statement)
-
-    # Récupérer tous les utilisateurs
-    def get_all(self) -> list[User]:
-        statement = select(User)
-        return list(self.db.scalars(statement).all())
-
-    # Créer un utilisateur
-    def create(self, user_data: dict) -> User:
+    async def create(self, user_data: dict) -> User:
         user = User(**user_data)
 
         self.db.add(user)
-        self.db.flush()
+        await self.db.commit()
+        await self.db.refresh(user)
 
         return user
 
-    # Modifier un utilisateur
-    def update(self, user: User, user_data: dict) -> User:
+    async def get_by_id(self, user_id: int) -> User | None:
+        result = await self.db.execute(
+            select(User).where(User.id == user_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_email(self, email: str) -> User | None:
+        result = await self.db.execute(
+            select(User).where(User.email == email)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_all(self) -> list[User]:
+        result = await self.db.execute(select(User))
+        return list(result.scalars().all())
+
+    async def update(
+        self,
+        user_id: int,
+        user_data: dict
+    ) -> User | None:
+
+        user = await self.get_by_id(user_id)
+
+        if user is None:
+            return None
+
         for key, value in user_data.items():
             setattr(user, key, value)
 
-        self.db.flush()
+        await self.db.commit()
+        await self.db.refresh(user)
 
         return user
 
-    # Supprimer un utilisateur
-    def delete(self, user: User) -> None:
-        self.db.delete(user)
-        self.db.flush()
+    async def delete(self, user_id: int) -> bool:
+        user = await self.get_by_id(user_id)
+
+        if user is None:
+            return False
+
+        await self.db.delete(user)
+        await self.db.commit()
+
+        return True

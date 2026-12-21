@@ -1,33 +1,60 @@
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.zones.models import Zone
+from .models import Zone
 
 
 class ZoneRepository:
-    def __init__(self, db: Session):
+
+    def __init__(self, db: AsyncSession):
         self.db = db
 
-    def get_by_id(self, zone_id: int) -> Zone | None:
-        return self.db.get(Zone, zone_id)
-
-    def get_all(self) -> list[Zone]:
-        statement = select(Zone)
-        return list(self.db.scalars(statement).all())
-
-    def create(self, zone_data: dict) -> Zone:
+    async def create(self, zone_data: dict) -> Zone:
         zone = Zone(**zone_data)
+
         self.db.add(zone)
-        self.db.flush()
+        await self.db.commit()
+        await self.db.refresh(zone)
+
         return zone
 
-    def update(self, zone: Zone, zone_data: dict) -> Zone:
+    async def get_by_id(self, zone_id: int) -> Zone | None:
+        result = await self.db.execute(
+            select(Zone).where(Zone.id == zone_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_all(self) -> list[Zone]:
+        result = await self.db.execute(select(Zone))
+        return list(result.scalars().all())
+
+    async def update(
+        self,
+        zone_id: int,
+        zone_data: dict
+    ) -> Zone | None:
+
+        zone = await self.get_by_id(zone_id)
+
+        if zone is None:
+            return None
+
         for key, value in zone_data.items():
             setattr(zone, key, value)
-        self.db.flush()
+
+        await self.db.commit()
+        await self.db.refresh(zone)
+
         return zone
 
-    def delete(self, zone: Zone) -> None:
-        self.db.delete(zone)
-        self.db.flush()
+    async def delete(self, zone_id: int) -> bool:
+        zone = await self.get_by_id(zone_id)
+
+        if zone is None:
+            return False
+
+        await self.db.delete(zone)
+        await self.db.commit()
+
+        return True
