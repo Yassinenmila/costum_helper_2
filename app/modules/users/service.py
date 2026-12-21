@@ -77,4 +77,3 @@ class UserService:
             raise ValueError("Utilisateur introuvable")
 
         return True
-v

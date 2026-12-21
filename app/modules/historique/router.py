@@ -13,20 +13,20 @@ router = APIRouter(prefix="/historiques", tags=["Historiques"])
 
 
 def get_historique_service(db: AsyncSession = Depends(get_db)):
-    return HistoriqueLivraisonService(db)
+    return HistoriqueService(db)
 
 
 @router.post("/", response_model=HistoriqueResponse, status_code=status.HTTP_201_CREATED)
 async def create_historique(
     data: HistoriqueCreate,
-    service: HistoriqueLivraisonService = Depends(get_historique_service)
+    service: HistoriqueService = Depends(get_historique_service)
 ):
     return await service.create_historique(data)
 
 
 @router.get("/", response_model=list[HistoriqueResponse])
 async def get_historiques(
-    service: HistoriqueLivraisonService = Depends(get_historique_service)
+    service: HistoriqueService = Depends(get_historique_service)
 ):
     return await service.get_all_historiques()
 
@@ -34,7 +34,7 @@ async def get_historiques(
 @router.get("/colis/{colis_id}", response_model=list[HistoriqueResponse])
 async def get_historiques_by_colis(
     colis_id: int,
-    service: HistoriqueLivraisonService = Depends(get_historique_service)
+    service: HistoriqueService = Depends(get_historique_service)
 ):
     return await service.get_historiques_by_colis(colis_id)
 
@@ -42,7 +42,7 @@ async def get_historiques_by_colis(
 @router.get("/{historique_id}", response_model=HistoriqueResponse)
 async def get_historique(
     historique_id: int,
-    service: HistoriqueLivraisonService = Depends(get_historique_service)
+    service: HistoriqueService = Depends(get_historique_service)
 ):
     try:
         return await service.get_historique(historique_id)

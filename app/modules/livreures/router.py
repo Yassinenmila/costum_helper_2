@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
-from app.modules.livreurs.service import LivreurService
-from app.modules.livreurs.schemas import LivreurCreate, LivreurUpdate, LivreurResponse
+from app.modules.livreures.service import LivreurService
+from app.modules.livreures.schemas import LivreurCreate, LivreurUpdate, LivreurResponse
 
 router = APIRouter(prefix="/livreurs", tags=["Livreurs"])
 
