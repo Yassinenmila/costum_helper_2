@@ -75,21 +75,26 @@ class Colis(Base):
 
     # Relations
     client: Mapped["Client"] = relationship(
+        "Client",
         back_populates="colis"
     )
 
     destinataire: Mapped["Destinataire"] = relationship(
+        "Destinataire",
         back_populates="colis"
     )
 
     livreur: Mapped["Livreur | None"] = relationship(
+        "Livreur",
         back_populates="colis"
     )
 
     zone: Mapped["Zone"] = relationship(
+        "Zone",
         back_populates="colis"
     )
 
-    historiques: Mapped[list["HistoriqueLivraison"]] = relationship(
+    historiques: Mapped[list["Historique"]] = relationship(
+        "Historique",
         back_populates="colis"
     )

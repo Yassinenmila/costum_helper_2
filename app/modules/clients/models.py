@@ -40,3 +40,8 @@ class Client(Base):
         "User",
         back_populates="client"
     )
+
+    colis: Mapped[list["Colis"]] = relationship(
+        "Colis",
+        back_populates="client"
+    )

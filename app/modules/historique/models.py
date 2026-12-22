@@ -34,5 +34,6 @@ class Historique(Base):
 
     # Relation
     colis: Mapped["Colis"] = relationship(
+        "Colis",
         back_populates="historiques"
     )

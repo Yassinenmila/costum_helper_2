@@ -25,12 +25,14 @@ class User(Base):
     )
 
 
-    Livreur : Mapped["Livreur | None"] = relationship(
+    livreur : Mapped["Livreur | None"] = relationship(
         "Livreur",
-        back_populates="user"
+        back_populates="user",
+        uselist=False
     )
 
     client: Mapped["Client | None"] = relationship(
         "Client",
-        back_populates="user"
+        back_populates="user",
+        uselist=False
     )

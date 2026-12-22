@@ -37,5 +37,6 @@ class Destinataire(Base):
 
     # Relations
     colis: Mapped[list["Colis"]] = relationship(
+        "Colis",
         back_populates="destinataire"
     )

@@ -8,7 +8,10 @@ from app.core.database import Base
 class Zone(Base):
     __tablename__ = "zones"
 
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+        autoincrement=True
+    )
 
     nom: Mapped[str] = mapped_column(
         String(100),
@@ -22,9 +25,11 @@ class Zone(Base):
 
     # Relations
     livreurs: Mapped[list["Livreur"]] = relationship(
+        "Livreur",
         back_populates="zone"
     )
 
     colis: Mapped[list["Colis"]] = relationship(
+        "Colis",
         back_populates="zone"
     )
