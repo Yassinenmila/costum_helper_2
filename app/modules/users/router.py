@@ -10,7 +10,6 @@ router = APIRouter(prefix="/users", tags=["Users"])
 
 
 def get_user_service(db: AsyncSession = Depends(get_db)):
-    # À adapter selon ta fonction de hashage du mot de passe
     from app.core.security import get_password_hash
     return UserService(db, get_password_hash)
 
