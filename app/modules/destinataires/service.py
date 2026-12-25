@@ -1,6 +1,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundException
 from .repository import DestinataireRepository
 from .mapper import destinataire_to_schema, destinataires_to_schema
 
@@ -23,7 +24,7 @@ class DestinataireService:
         )
 
         if not destinataire:
-            raise ValueError("Destinataire introuvable")
+            raise NotFoundException("Destinataire introuvable")
 
         return destinataire_to_schema(destinataire)
 
@@ -39,7 +40,7 @@ class DestinataireService:
         )
 
         if not destinataire:
-            raise ValueError("Destinataire introuvable")
+            raise NotFoundException("Destinataire introuvable")
 
         return destinataire_to_schema(destinataire)
 
@@ -47,6 +48,6 @@ class DestinataireService:
         deleted = await self.repository.delete(destinataire_id)
 
         if not deleted:
-            raise ValueError("Destinataire introuvable")
+            raise NotFoundException("Destinataire introuvable")
 
         return True

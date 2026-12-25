@@ -75,6 +75,7 @@ app.include_router(livreurs_router, prefix="/api/v1")
 app.include_router(destinataires_router, prefix="/api/v1")
 app.include_router(colis_router, prefix="/api/v1")
 app.include_router(historique_router, prefix="/api/v1")
+app.include_router(auth_router, prefix="/api/v1")
 
 
 @app.get("/", tags=["Accueil"])

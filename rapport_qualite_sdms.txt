@@ -1,0 +1,558 @@
+J'ai lu tout le projet (2 578 lignes Python, 8 modules, core, Alembic, Docker). Aucun fichier n'a été modifié. Voici le rapport, classé par priorité.
+
+---
+
+## 1. Vue d'ensemble du projet
+
+```mermaid
+graph TD
+    Main[app/main.py] --> Core[app/core/]
+    Main --> Users[modules/users]
+    Main --> Zones[modules/zones]
+    Main --> Clients[modules/clients]
+    Main --> Livreurs[modules/livreures]
+    Main --> Dest[modules/destinataires]
+    Main --> Colis[modules/colis]
+    Main --> Hist[modules/historique]
+    Main -. "importé mais PAS inclus" .-> Auth[modules/auth]
+
+    Core --> Config[config.py : Settings]
+    Core --> DB[database.py : engine, SessionLocal, Base]
+    Core --> Dep[dependencies.py : get_db, get_current_user]
+    Core --> Sec[security.py : JWT, hash]
+    Core --> Exc[exceptions.py + exception_handlers.py : INUTILISÉS]
+
+    subgraph "Pattern répété 7 fois"
+        R[router.py] --> S[service.py] --> Repo[repository.py] --> DB
+        S --> M[mapper.py]
+    end
+```
+
+**Chemin d'exécution concret** — `GET /api/v1/zones/1` :
+
+```mermaid
+sequenceDiagram
+    participant C as Client HTTP
+    participant R as zones/router.py
+    participant S as zones/service.py
+    participant Repo as zones/repository.py
+    participant DB as PostgreSQL (AsyncSession)
+
+    C->>R: GET /api/v1/zones/1
+    R->>S: Depends(get_zone_service) → ZoneService(db)
+    R->>S: await service.get_zone(1)
+    S->>Repo: await repository.get_by_id(1)
+    Repo->>DB: await db.execute(select(Zone).where(Zone.id == 1))
+    DB-->>Repo: Zone ou None
+    Repo-->>S: Zone
+    S-->>R: ZoneResponse.model_validate(zone) (via mapper)
+    R-->>C: JSON 200 {"id":1,"nom":"...","code_postal":"..."}
+```
+
+**Relations entre les tables** (issue des modèles SQLAlchemy) :
+
+```mermaid
+erDiagram
+    User ||--o| Client : "1 profil"
+    User ||--o| Livreur : "1 profil"
+    Zone ||--o{ Livreur : "affecte"
+    Client ||--o{ Colis : "expédie"
+    Destinataire ||--o{ Colis : "reçoit"
+    Livreur ||--o{ Colis : "livre"
+    Zone ||--o{ Colis : "couvre"
+    Colis ||--o{ Historique : "trace"
+```
+
+### Résumé des priorités
+
+| Priorité | Problème | Impact |
+|---|---|---|
+| **P0** | `get_db` n'existe pas + driver PostgreSQL synchrone | L'API ne démarre pas |
+| **P0** | `auth/shemas.py` mal nommé + router auth non inclus + dépendances manquantes | L'API ne démarre pas / login absent |
+| **P0** | `alembic/env.py` et `test_db.py` synchrones | Migrations et test DB cassés |
+| **P0** | `User.role` obligatoire mais jamais fourni | `POST /api/v1/users/` échoue en 500 |
+| **P1** | `ValueError` utilisé pour tout → 404 ou 500 au lieu de 400/409 | Erreurs API fausses |
+| **P1** | `exceptions.py` / `exception_handlers.py` écrits mais jamais utilisés | Code mort + gestion d'erreurs dupliquée |
+| **P1** | Aucune protection sur les endpoints, `require_roles` inutilisé | Toutes les données sont modifiables anonymement |
+| **P1** | Clés étrangères non vérifiées à la création / suppression | 500 sur IDs inexistants |
+| **P2** | 7 repositories + 7 mappers + 7 routers quasi identiques | ~900 lignes dupliquées |
+| **P2** | `ColisService` : code mort + validation dupliquée | Lisibilité |
+| **P3** | Noms, fichiers vides, `shemas.sql` obsolète, message debug | Propreté |
+
+---
+
+## 2. Problèmes P0 — l'application ne fonctionne pas
+
+### P0.1 — `get_db` manquant et driver PostgreSQL incorrect
+
+**Problème :**
+- `app/core/dependencies.py:8` et `app/modules/auth/router.py:6` font `from app.core.database import get_db`, mais `get_db` n'existe pas dans `app/core/database.py` → `ImportError` au démarrage.
+- `.env` et `.env.example` utilisent `postgresql+psycopg://` (driver **synchrone**) avec `create_async_engine` → erreur immédiate.
+
+**Solution :** ajouter `get_db` dans `database.py`, et convertir l'URL en `asyncpg` dans `config.py` **sans toucher à `.env`**.
+
+**Code :**
+
+```python
+# app/core/database.py — à ajouter
+from collections.abc import AsyncIterator
+
+async def get_db() -> AsyncIterator[AsyncSession]:
+    async with SessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise
+```
+
+```python
+# app/core/config.py — à ajouter dans Settings
+    @property
+    def async_database_url(self) -> str:
+        url = self.DATABASE_URL or (
+            f"postgresql+asyncpg://{self.POSTGRES_USER}:"
+            f"{self.POSTGRES_PASSWORD}@db:5432/{self.POSTGRES_DB}"
+        )
+        return url.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
+```
+
+Puis dans `database.py` : `create_async_engine(settings.async_database_url, ...)`.
+
+**Explication :** `get_db` ouvre une session async par requête et la ferme proprement. La conversion de l'URL évite de modifier votre `.env` (mais je corrigerais aussi `.env.example` en `postgresql+asyncpg://` pour les prochains installs). Le `rollback` protège la session si une erreur SQL survient.
+
+**Fichiers concernés :** `app/core/database.py`, `app/core/config.py`, `.env.example` (pas `.env`).
+
+---
+
+### P0.2 — Module `auth` cassé et non branché
+
+**Problème :**
+- Le fichier s'appelle `app/modules/auth/shemas.py` (faute de frappe) mais `auth/router.py:8` importe `app.modules.auth.schemas`.
+- `app/main.py:12` importe `auth_router` mais ne l'ajoute **jamais** avec `app.include_router(...)` → `/api/v1/auth/login` n'existe pas.
+- `requirements.txt` ne contient pas `PyJWT`, `pwdlib`, `python-multipart` (nécessaire à `OAuth2PasswordRequestForm`) ni `email-validator` (nécessaire à `EmailStr`). `greenlet` n'est installé que par la ligne `pip install sqlalchemy[asyncio]` du Dockerfile, en version non figée.
+- `app/core/security.py:8` lit `os.getenv("JWT_SECRET_KEY")` : en local sans `export`, `.env` n'est pas lu par `os.getenv` → `RuntimeError` à l'import.
+
+**Solution :** renommer le fichier, inclure le router, compléter `requirements.txt`, lire les clés JWT depuis `Settings`.
+
+**Code :**
+
+```python
+# app/main.py — ajouter après les autres include_router
+app.include_router(auth_router, prefix="/api/v1")
+```
+
+```python
+# app/core/config.py — ajouter dans Settings
+    JWT_SECRET_KEY: str
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+```
+
+```python
+# app/core/security.py
+from app.core.config import settings
+
+SECRET_KEY = settings.JWT_SECRET_KEY
+ALGORITHM = settings.JWT_ALGORITHM
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
+```
+
+```
+# requirements.txt — ajouter (versions à fixer comme le reste)
+PyJWT
+pwdlib
+python-multipart
+email-validator
+greenlet
+```
+
+**Explication :** FastAPI a besoin de `python-multipart` pour lire un formulaire de login OAuth2, et de `email-validator` pour `EmailStr`. Passer par `Settings` centralise toute la configuration au même endroit. On peut alors supprimer la ligne `RUN pip install sqlalchemy[asyncio] pydantic[email]` du Dockerfile puisque tout est dans `requirements.txt`.
+
+**Visualisation :**
+
+```mermaid
+graph LR
+    Login[POST /api/v1/auth/login] --> AuthRouter[auth/router.py]
+    AuthRouter --> AuthService[auth/service.py]
+    AuthService --> Sec[core/security.py : verify + JWT]
+    AuthService --> Users[users/models.py]
+    Sec --> Config[core/config.py : Settings]
+```
+
+**Fichiers concernés :** `app/modules/auth/shemas.py` → `schemas.py`, `app/main.py`, `app/core/config.py`, `app/core/security.py`, `requirements.txt`, `Dockerfile`.
+
+---
+
+### P0.3 — Alembic et `test_db.py` utilisent une connexion synchrone
+
+**Problème :**
+- `alembic/env.py:65` utilise `engine_from_config` (synchrone) avec une URL `asyncpg` → les migrations échouent.
+- `test_db.py:5` fait `with engine.connect()` sur un `AsyncEngine` → erreur.
+
+**Solution :** utiliser `async_engine_from_config` + `run_sync` dans Alembic, et `async with` dans `test_db.py`.
+
+**Code :**
+
+```python
+# alembic/env.py (partie online)
+import asyncio
+from sqlalchemy.ext.asyncio import async_engine_from_config
+
+def do_run_migrations(connection):
+    context.configure(connection=connection, target_metadata=Base.metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+async def run_async_migrations():
+    connectable = async_engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+    async with connectable.connect() as connection:
+        await connection.run_sync(do_run_migrations)
+    await connectable.dispose()
+
+def run_migrations_online():
+    asyncio.run(run_async_migrations())
+```
+
+Et ligne 33 : `settings.async_database_url.replace("%", "%%")`.
+
+```python
+# test_db.py
+import asyncio
+from sqlalchemy import text
+from app.core.database import engine
+
+async def main():
+    async with engine.connect() as connection:
+        await connection.execute(text("SELECT 1"))
+    print("Connexion PostgreSQL réussie !")
+
+asyncio.run(main())
+```
+
+**Explication :** SQLAlchemy Async ne peut pas être piloté avec un `with` classique. Alembic garde sa fonction synchrone `do_run_migrations` et l'exécute via `connection.run_sync(...)` : c'est la façon standard et courte de faire. **Je ne lance aucune migration.**
+
+**Fichiers concernés :** `alembic/env.py`, `test_db.py`.
+
+---
+
+### P0.4 — Impossible de créer un utilisateur (`role` NOT NULL)
+
+**Problème :** `User.role` est `nullable=False` (`users/models.py:27`) mais `UserCreate` (`users/schemas.py:6`) ne contient pas `role`, et `UserService.create_user` ne le renseigne pas → violation `NOT NULL` → 500.
+
+**Solution :** ajouter `role` avec une valeur par défaut dans `UserCreate`. Pas de migration nécessaire.
+
+**Code :**
+
+```python
+# app/modules/users/schemas.py
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+    role: str = "CLIENT"
+```
+
+**Explication :** le champ reste envoyable si besoin, mais un appel simple `{"email": "...", "password": "..."}` fonctionne. La valeur `"CLIENT"` correspond au rôle utilisé par `create_access_token(user_id, role)`.
+
+**Fichiers concernés :** `app/modules/users/schemas.py`, `app/modules/users/service.py`.
+
+---
+
+## 3. Problèmes P1 — erreurs et sécurité
+
+### P1.1 — `ValueError` partout → mauvais codes HTTP (et 500)
+
+**Problème :** les services lèvent `ValueError` à la fois pour « introuvable », « doublon » et « valeur invalide ». Les routers font tous `except ValueError → 404`. Résultat :
+- `POST /api/v1/colis/` avec `poids: -1` → `ValueError` **non attrapé** → 500.
+- `POST /api/v1/users/` avec un email existant → `ValueError` **non attrapé** → 500.
+- `PUT /api/v1/colis/1` avec `poids: -1` → **404** au lieu de 400.
+- Pendant ce temps, `app/core/exceptions.py` et `app/core/exception_handlers.py` existent… et ne sont utilisés nulle part.
+
+**Solution :** utiliser les exceptions déjà présentes dans les services, et supprimer les `try/except ValueError` des routers (le handler global s'en charge).
+
+**Code :**
+
+```python
+# app/modules/colis/service.py
+from app.core.exceptions import BadRequestException, NotFoundException
+
+    @staticmethod
+    def check_poids(poids: float | None) -> None:
+        if poids is not None and poids <= 0:
+            raise BadRequestException("Le poids doit être positif")
+
+    async def create_colis(self, data: ColisCreate):
+        colis_data = data.model_dump()
+        self.check_poids(colis_data.get("poids"))
+        return colis_to_schema(await self.repository.create(colis_data))
+
+    async def get_colis(self, colis_id: int):
+        colis = await self.repository.get_by_id(colis_id)
+        if not colis:
+            raise NotFoundException("Colis introuvable")
+        return colis_to_schema(colis)
+```
+
+```python
+# app/modules/colis/router.py — plus de try/except
+@router.post("/", response_model=ColisResponse, status_code=status.HTTP_201_CREATED)
+async def create_colis(
+    data: ColisCreate,
+    service: ColisService = Depends(get_colis_service)
+):
+    return await service.create_colis(data)
+```
+
+Règle simple à appliquer partout :
+
+| Situation | Exception | Code HTTP |
+|---|---|---|
+| ID introuvable | `NotFoundException` | 404 |
+| Email / `user_id` déjà utilisé | `ConflictException` | 409 |
+| Poids ≤ 0, champ invalide | `BadRequestException` | 400 |
+
+**Explication :** une seule façon de gérer les erreurs, un seul endroit (`exception_handlers.py`), et les routers deviennent de simples fonctions de 2 lignes. On ne crée aucune nouvelle classe : on utilise celles qui existent déjà.
+
+**Visualisation :**
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as Router
+    participant S as Service
+    participant H as exception_handlers.py
+    C->>R: POST /colis {"poids": -1}
+    R->>S: create_colis(data)
+    S-->>H: raise BadRequestException
+    H-->>C: 400 {"success": false, "message": "Le poids doit être positif"}
+```
+
+**Fichiers concernés :** les 7 `service.py` + les 7 `router.py`.
+
+---
+
+### P1.2 — `UserService` : injection inutile et erreurs génériques
+
+**Problème :** `app/modules/users/router.py:12-14` importe `get_password_hash` **à l'intérieur** de la fonction et le passe à `UserService(db, password_hasher)`. C'est une abstraction inutile : `security.py` fournit déjà la fonction. Le service lève aussi `ValueError("Cet email est déjà utilisé")` → 500 au lieu de 409.
+
+**Solution :** importer `get_password_hash` en haut du service et utiliser `ConflictException` / `NotFoundException`.
+
+**Code :**
+
+```python
+# app/modules/users/router.py
+def get_user_service(db: AsyncSession = Depends(get_db)):
+    return UserService(db)
+```
+
+```python
+# app/modules/users/service.py
+from app.core.security import get_password_hash
+from app.core.exceptions import ConflictException, NotFoundException
+
+class UserService:
+    def __init__(self, db: AsyncSession):
+        self.repository = UserRepository(db)
+
+    async def create_user(self, data: UserCreate):
+        user_data = data.model_dump()
+        if await self.repository.get_by_email(user_data["email"]):
+            raise ConflictException("Cet email est déjà utilisé")
+        user_data["password"] = get_password_hash(user_data["password"])
+        return user_to_schema(await self.repository.create(user_data))
+```
+
+**Explication :** moins de paramètres, moins d'imports cachés, même comportement avec le bon code HTTP.
+
+**Fichiers concernés :** `app/modules/users/router.py`, `app/modules/users/service.py`.
+
+---
+
+### P1.3 — Aucune authentification sur les routes, `require_roles` inutilisé
+
+**Problème :** `get_current_user` et `require_roles` existent dans `app/core/dependencies.py`, mais **aucun endpoint ne les utilise**. N'importe qui peut lire, modifier ou supprimer users, colis, historiques… `oauth2_scheme` pointe vers `/api/v1/auth/login` qui n'est pas encore enregistré (corrigé en P0.2).
+
+**Solution :** décider d'une politique simple et l'appliquer avec `Depends(require_roles(...))` sur les routes sensibles. Exemple minimal :
+
+```python
+@router.delete("/{colis_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_roles("ADMIN"))])
+async def delete_colis(...):
+```
+
+**Explication :** je ne l'ajoute pas sans votre accord car cela change le comportement de l'API (les clients devront envoyer un token Bearer). Dites-moi quels rôles vous voulez (`ADMIN`, `CLIENT`, `LIVREUR`) et quelles routes protéger.
+
+**Fichiers concernés :** `app/core/dependencies.py`, tous les `router.py`.
+
+---
+
+### P1.4 — Clés étrangères non vérifiées
+
+**Problème :**
+- `POST /api/v1/colis/` avec `client_id: 999` → `IntegrityError` PostgreSQL → 500.
+- `DELETE /api/v1/users/1` alors qu'un `Client` ou un `Livreur` pointe dessus → 500.
+- Idem pour `Zone`, `Client`, `Destinataire`, `Livreur` référencés par des `Colis`.
+
+**Solution :** vérifier l'existence des parents référencés dans le service avant la création (`NotFoundException` ou `BadRequestException`). Pour les suppressions en cascade, cela demanderait une migration (`ondelete="CASCADE"`) → **pas sans votre autorisation**.
+
+**Exemple :**
+
+```python
+# app/modules/colis/service.py
+for repo, obj_id, label in [
+    (ClientRepository(db), data.client_id, "Client"),
+    ...
+]:
+```
+
+Version plus simple et junior-friendly : 3 lignes explicites dans `create_colis` avec `ClientRepository`, `DestinataireRepository`, `ZoneRepository`.
+
+**Explication :** un ID inexistant est une erreur de l'utilisateur (400/404), pas une panne serveur (500).
+
+**Fichiers concernés :** `colis/service.py`, `clients/service.py`, `livreures/service.py`, `historique/service.py` (+ migration si cascade).
+
+---
+
+## 4. Problèmes P2 — simplifications (le gros du gain)
+
+### P2.1 — 7 repositories, 7 mappers et 7 routers quasi identiques
+
+**Problème :** `create`, `get_by_id`, `get_all`, `update`, `delete` sont recopiés 7 fois (~420 lignes), les mappers 7 fois (~70 lignes), et les `try/except ValueError` 7 fois (~420 lignes). En tout ~900 lignes sur 2 578 (~35 %) qui ne diffèrent que par le nom du modèle.
+
+**Solution :** **un seul** petit `BaseRepository` dans `app/shared/repository.py` (actuellement vide), et chaque repository ne garde que ses méthodes spécifiques. L'architecture `Router → Service → Repository → Database` reste intacte.
+
+**Code :**
+
+```python
+# app/shared/repository.py
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+class BaseRepository:
+    model = None
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def create(self, data: dict):
+        obj = self.model(**data)
+        self.db.add(obj)
+        await self.db.commit()
+        await self.db.refresh(obj)
+        return obj
+
+    async def get_by_id(self, obj_id: int):
+        result = await self.db.execute(
+            select(self.model).where(self.model.id == obj_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_all(self):
+        result = await self.db.execute(select(self.model))
+        return list(result.scalars().all())
+
+    async def update(self, obj_id: int, data: dict):
+        obj = await self.get_by_id(obj_id)
+        if obj is None:
+            return None
+        for key, value in data.items():
+            setattr(obj, key, value)
+        await self.db.commit()
+        await self.db.refresh(obj)
+        return obj
+
+    async def delete(self, obj_id: int) -> bool:
+        obj = await self.get_by_id(obj_id)
+        if obj is None:
+            return False
+        await self.db.delete(obj)
+        await self.db.commit()
+        return True
+```
+
+```python
+# app/modules/zones/repository.py — passe de 60 à 5 lignes
+from app.shared.repository import BaseRepository
+from .models import Zone
+
+class ZoneRepository(BaseRepository):
+    model = Zone
+```
+
+`UserRepository` garde `get_by_email`, `ColisRepository` garde `get_by_client_id` / `get_by_livreur_id` / `get_by_zone_id`, `HistoriqueRepository` garde `get_by_colis_id` : **aucune fonctionnalité perdue**.
+
+**Explication :** c'est une abstraction *justifiée* (7 copies identiques), pas du design pattern compliqué : une classe de 35 lignes, sans génériques ni magie. Un junior lit `ZoneRepository` en 2 secondes.
+
+**Option complémentaire (plus simple encore) :** les 7 `mapper.py` font uniquement `Response.model_validate(obj)` alors que `from_attributes=True` est déjà configuré. On peut supprimer ces 7 fichiers et écrire directement `ZoneResponse.model_validate(zone)` dans le service. Dites-moi si vous préférez garder les mappers par habitude d'architecture.
+
+**Visualisation :**
+
+```mermaid
+graph TD
+    BR[shared/repository.py : BaseRepository] --> ZR[zones/repository.py : ZoneRepository]
+    BR --> UR[users/repository.py : + get_by_email]
+    BR --> CR[colis/repository.py : + get_by_client_id...]
+    BR --> HR[historique/repository.py : + get_by_colis_id]
+```
+
+**Fichiers concernés :** `app/shared/repository.py`, les 7 `repository.py`, éventuellement les 7 `mapper.py` + `service.py`.
+
+---
+
+### P2.2 — Code mort et duplication dans `ColisService`
+
+**Problème :** `app/modules/colis/service.py:21-22` :
+```python
+colis_data.setdefault("statut", "CREE")
+colis_data.setdefault("priorite", "NORMALE")
+```
+`ColisCreate` n'a pas de champ `statut`, et a toujours `priorite` (défaut `"NORMALE"`). La base a déjà `server_default="CREE"`. Ces 2 lignes ne font rien. La validation `poids <= 0` est copiée dans `create_colis` et `update_colis`.
+
+**Solution :** supprimer les `setdefault`, garder une seule petite méthode `check_poids` (vue en P1.1).
+
+**Explication :** moins de lignes, une seule règle métier pour le poids, au lieu de deux copies qui peuvent diverger.
+
+**Fichiers concernés :** `app/modules/colis/service.py`.
+
+---
+
+## 5. Problèmes P3 — noms et propreté
+
+| **Problème** | **Solution** | **Fichiers** |
+|---|---|---|
+| Faute de frappe `shemas.py` | Renommer en `schemas.py` (avec P0.2) | `app/modules/auth/shemas.py` |
+| Dossier `livreures` (action) vs modèle `Livreur` (personne) | Renommer en `livreurs` **ou** garder le dossier et aligner la variable `livreurs_router` | `app/modules/livreures/`, `app/main.py` |
+| `colis_to_schemas` vs `zones_to_schema` | Uniformiser : `*_to_schemas` partout | `app/modules/colis/mapper.py` |
+| Message de test en prod : `"Smart Delivery Management System API tatatatatatatattaattaatta"` | Retirer le bruit | `app/main.py:83` |
+| `shemas.sql` obsolète : table `historiques_livraison` au lieu de `historiques`, `email VARCHAR(150)` au lieu de 255 | Supprimer le fichier (la référence est la migration Alembic) | `shemas.sql` |
+| `app/shared/pagination.py` et `app/modules/chatbot/` vides | Supprimer ou compléter | `app/shared/pagination.py`, `app/modules/chatbot/` |
+| Commentaire inutile `# app/core/logger_config.py` | Retirer | `app/core/logger_config.py:2` |
+| `id:Mapped [int]` (espaces bizarres) | `id: Mapped[int]` | `app/modules/users/models.py:10` |
+| `User.password` → `hashed_password` plus clair | **À report** : demande une migration | `app/modules/users/models.py` |
+
+**Explication :** ce sont des problèmes de lisibilité, pas de fonctionnement. On peut les traiter en dernier, sans risque.
+
+---
+
+## 6. Plan proposé (à valider avant toute modification)
+
+1. **Étape 1 — Rend l'API démarrable (P0)** : `get_db`, URL async dans `config.py`, renommage `auth/shemas.py`, inclusion du router auth, `requirements.txt` + `Dockerfile`, `role` par défaut, `alembic/env.py`, `test_db.py`.
+2. **Étape 2 — Erreurs propres (P1.1 + P1.2 + P1.4)** : utiliser `AppException` partout, retirer les `try/except` des routers, vérifier les FK à la création.
+3. **Étape 3 — Simplification (P2)** : `BaseRepository` partagé, suppression du code mort dans `ColisService`, éventuellement suppression des mappers.
+4. **Étape 4 — Sécurité et finition (P1.3 + P3)** : selon vos choix de rôles, nettoyage des noms et fichiers inutiles.
+
+**Contraintes respectées :** pas de modification de `.env`, pas de migration lancée, architecture `Router → Service → Repository → Database` conservée, SQLAlchemy Async et PostgreSQL/Compatibilité Docker préservés, aucune fonctionnalité retirée, pas de nouvelle classe inutile (une seule classe `BaseRepository` pour 7 doublons).
+
+---
+
+**Questions avant de commencer :**
+1. Autorisez-vous l'**Étape 1** seule pour l'instant, ou les étapes 1 à 3 d'un coup ?
+2. Pour la sécurité (P1.3) : voulez-vous protéger toutes les routes avec `require_roles`, ou seulement certaines ? Quels rôles utilisez-vous (`ADMIN`, `CLIENT`, `LIVREUR`) ?
+3. Préférez-vous **garder** les 7 fichiers `mapper.py` ou les remplacer par `Response.model_validate(...)` directement dans les services ?
+4. Pour la suppression en cascade (P1.4), acceptez-vous qu'une **nouvelle migration Alembic** soit préparée (sans être lancée) ?
+
+Dites-moi ce que je peux modifier et je commence.

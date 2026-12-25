@@ -1,6 +1,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundException
 from .repository import HistoriqueRepository
 from .mapper import historique_to_schema, historiques_to_schema
 
@@ -23,7 +24,7 @@ class HistoriqueService:
         )
 
         if not historique:
-            raise ValueError("Historique introuvable")
+            raise NotFoundException("Historique introuvable")
 
         return historique_to_schema(historique)
 

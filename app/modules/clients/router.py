@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
@@ -31,10 +31,7 @@ async def get_client(
     client_id: int,
     service: ClientService = Depends(get_client_service)
 ):
-    try:
-        return await service.get_client(client_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.get_client(client_id)
 
 
 @router.put("/{client_id}", response_model=ClientResponse)
@@ -43,10 +40,7 @@ async def update_client(
     data: ClientUpdate,
     service: ClientService = Depends(get_client_service)
 ):
-    try:
-        return await service.update_client(client_id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.update_client(client_id, data)
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -54,7 +48,4 @@ async def delete_client(
     client_id: int,
     service: ClientService = Depends(get_client_service)
 ):
-    try:
-        await service.delete_client(client_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    await service.delete_client(client_id)

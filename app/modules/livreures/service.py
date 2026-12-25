@@ -1,6 +1,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundException
 from .repository import LivreurRepository
 from .mapper import livreur_to_schema, livreurs_to_schema
 
@@ -21,7 +22,7 @@ class LivreurService:
         livreur = await self.repository.get_by_id(livreur_id)
 
         if not livreur:
-            raise ValueError("Livreur introuvable")
+            raise NotFoundException("Livreur introuvable")
 
         return livreur_to_schema(livreur)
 
@@ -37,7 +38,7 @@ class LivreurService:
         )
 
         if not livreur:
-            raise ValueError("Livreur introuvable")
+            raise NotFoundException("Livreur introuvable")
 
         return livreur_to_schema(livreur)
 
@@ -45,6 +46,6 @@ class LivreurService:
         deleted = await self.repository.delete(livreur_id)
 
         if not deleted:
-            raise ValueError("Livreur introuvable")
+            raise NotFoundException("Livreur introuvable")
 
         return True

@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
@@ -44,7 +44,4 @@ async def get_historique(
     historique_id: int,
     service: HistoriqueService = Depends(get_historique_service)
 ):
-    try:
-        return await service.get_historique(historique_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.get_historique(historique_id)

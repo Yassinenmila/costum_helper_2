@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
@@ -31,10 +31,7 @@ async def get_zone(
     zone_id: int,
     service: ZoneService = Depends(get_zone_service)
 ):
-    try:
-        return await service.get_zone(zone_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.get_zone(zone_id)
 
 
 @router.put("/{zone_id}", response_model=ZoneResponse)
@@ -43,10 +40,7 @@ async def update_zone(
     data: ZoneUpdate,
     service: ZoneService = Depends(get_zone_service)
 ):
-    try:
-        return await service.update_zone(zone_id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.update_zone(zone_id, data)
 
 
 @router.delete("/{zone_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -54,7 +48,4 @@ async def delete_zone(
     zone_id: int,
     service: ZoneService = Depends(get_zone_service)
 ):
-    try:
-        await service.delete_zone(zone_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    await service.delete_zone(zone_id)

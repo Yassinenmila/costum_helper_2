@@ -1,6 +1,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundException
 from .repository import ZoneRepository
 from .mapper import zone_to_schema, zones_to_schema
 
@@ -21,7 +22,7 @@ class ZoneService:
         zone = await self.repository.get_by_id(zone_id)
 
         if not zone:
-            raise ValueError("Zone introuvable")
+            raise NotFoundException("Zone introuvable")
 
         return zone_to_schema(zone)
 
@@ -37,7 +38,7 @@ class ZoneService:
         )
 
         if not zone:
-            raise ValueError("Zone introuvable")
+            raise NotFoundException("Zone introuvable")
 
         return zone_to_schema(zone)
 
@@ -45,6 +46,6 @@ class ZoneService:
         deleted = await self.repository.delete(zone_id)
 
         if not deleted:
-            raise ValueError("Zone introuvable")
+            raise NotFoundException("Zone introuvable")
 
         return True

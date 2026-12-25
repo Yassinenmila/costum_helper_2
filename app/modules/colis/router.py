@@ -1,5 +1,5 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db
@@ -55,10 +55,7 @@ async def get_colis(
     colis_id: int,
     service: ColisService = Depends(get_colis_service)
 ):
-    try:
-        return await service.get_colis(colis_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.get_colis(colis_id)
 
 
 @router.put("/{colis_id}", response_model=ColisResponse)
@@ -67,10 +64,7 @@ async def update_colis(
     data: ColisUpdate,
     service: ColisService = Depends(get_colis_service)
 ):
-    try:
-        return await service.update_colis(colis_id, data)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return await service.update_colis(colis_id, data)
 
 
 @router.delete("/{colis_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -78,7 +72,4 @@ async def delete_colis(
     colis_id: int,
     service: ColisService = Depends(get_colis_service)
 ):
-    try:
-        await service.delete_colis(colis_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    await service.delete_colis(colis_id)

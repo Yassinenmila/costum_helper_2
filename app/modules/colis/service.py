@@ -1,6 +1,11 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import BadRequestException, NotFoundException
+from app.modules.clients.repository import ClientRepository
+from app.modules.destinataires.repository import DestinataireRepository
+from app.modules.livreures.repository import LivreurRepository
+from app.modules.zones.repository import ZoneRepository
 from .repository import ColisRepository
 from .mapper import colis_to_schema, colis_to_schemas
 
@@ -9,6 +14,10 @@ class ColisService:
 
     def __init__(self, db: AsyncSession):
         self.repository = ColisRepository(db)
+        self.client_repository = ClientRepository(db)
+        self.destinataire_repository = DestinataireRepository(db)
+        self.livreur_repository = LivreurRepository(db)
+        self.zone_repository = ZoneRepository(db)
 
     async def create_colis(self, data):
         colis_data = data.model_dump()
@@ -16,7 +25,19 @@ class ColisService:
         poids = colis_data.get("poids")
 
         if poids is not None and poids <= 0:
-            raise ValueError("Le poids doit être positif")
+            raise BadRequestException("Le poids doit être positif")
+
+        client_id = colis_data["client_id"]
+        if await self.client_repository.get_by_id(client_id) is None:
+            raise NotFoundException("Client introuvable")
+
+        destinataire_id = colis_data["destinataire_id"]
+        if await self.destinataire_repository.get_by_id(destinataire_id) is None:
+            raise NotFoundException("Destinataire introuvable")
+
+        zone_id = colis_data["zone_id"]
+        if await self.zone_repository.get_by_id(zone_id) is None:
+            raise NotFoundException("Zone introuvable")
 
         colis_data.setdefault("statut", "CREE")
         colis_data.setdefault("priorite", "NORMALE")
@@ -29,7 +50,7 @@ class ColisService:
         colis = await self.repository.get_by_id(colis_id)
 
         if not colis:
-            raise ValueError("Colis introuvable")
+            raise NotFoundException("Colis introuvable")
 
         return colis_to_schema(colis)
 
@@ -59,7 +80,15 @@ class ColisService:
         poids = colis_data.get("poids")
 
         if poids is not None and poids <= 0:
-            raise ValueError("Le poids doit être positif")
+            raise BadRequestException("Le poids doit être positif")
+
+        livreur_id = colis_data.get("livreur_id")
+        if livreur_id is not None and await self.livreur_repository.get_by_id(livreur_id) is None:
+            raise NotFoundException("Livreur introuvable")
+
+        zone_id = colis_data.get("zone_id")
+        if zone_id is not None and await self.zone_repository.get_by_id(zone_id) is None:
+            raise NotFoundException("Zone introuvable")
 
         colis = await self.repository.update(
             colis_id,
@@ -67,7 +96,7 @@ class ColisService:
         )
 
         if not colis:
-            raise ValueError("Colis introuvable")
+            raise NotFoundException("Colis introuvable")
 
         return colis_to_schema(colis)
 
@@ -75,6 +104,6 @@ class ColisService:
         deleted = await self.repository.delete(colis_id)
 
         if not deleted:
-            raise ValueError("Colis introuvable")
+            raise NotFoundException("Colis introuvable")
 
         return True

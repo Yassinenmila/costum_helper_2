@@ -1,6 +1,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundException
 from .repository import ClientRepository
 from .mapper import client_to_schema, clients_to_schema
 
@@ -21,7 +22,7 @@ class ClientService:
         client = await self.repository.get_by_id(client_id)
 
         if not client:
-            raise ValueError("Client introuvable")
+            raise NotFoundException("Client introuvable")
 
         return client_to_schema(client)
 
@@ -37,7 +38,7 @@ class ClientService:
         )
 
         if not client:
-            raise ValueError("Client introuvable")
+            raise NotFoundException("Client introuvable")
 
         return client_to_schema(client)
 
@@ -45,6 +46,6 @@ class ClientService:
         deleted = await self.repository.delete(client_id)
 
         if not deleted:
-            raise ValueError("Client introuvable")
+            raise NotFoundException("Client introuvable")
 
         return True

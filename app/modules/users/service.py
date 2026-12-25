@@ -1,15 +1,16 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import ConflictException, NotFoundException
+from app.core.security import get_password_hash
 from .repository import UserRepository
 from .mapper import user_to_schema, users_to_schema
 
 
 class UserService:
 
-    def __init__(self, db: AsyncSession, password_hasher):
+    def __init__(self, db: AsyncSession):
         self.repository = UserRepository(db)
-        self.password_hasher = password_hasher
 
     async def create_user(self, data):
         user_data = data.model_dump()
@@ -19,9 +20,9 @@ class UserService:
         )
 
         if existing_user:
-            raise ValueError("Cet email est déjà utilisé")
+            raise ConflictException("Cet email est déjà utilisé")
 
-        user_data["password"] = self.password_hasher(
+        user_data["password"] = get_password_hash(
             user_data["password"]
         )
 
@@ -33,7 +34,7 @@ class UserService:
         user = await self.repository.get_by_id(user_id)
 
         if not user:
-            raise ValueError("Utilisateur introuvable")
+            raise NotFoundException("Utilisateur introuvable")
 
         return user_to_schema(user)
 
@@ -48,7 +49,7 @@ class UserService:
         user = await self.repository.get_by_id(user_id)
 
         if not user:
-            raise ValueError("Utilisateur introuvable")
+            raise NotFoundException("Utilisateur introuvable")
 
         if "email" in user_data:
             existing_user = await self.repository.get_by_email(
@@ -56,10 +57,10 @@ class UserService:
             )
 
             if existing_user and existing_user.id != user_id:
-                raise ValueError("Cet email est déjà utilisé")
+                raise ConflictException("Cet email est déjà utilisé")
 
         if user_data.get("password"):
-            user_data["password"] = self.password_hasher(
+            user_data["password"] = get_password_hash(
                 user_data["password"]
             )
 
@@ -74,6 +75,6 @@ class UserService:
         deleted = await self.repository.delete(user_id)
 
         if not deleted:
-            raise ValueError("Utilisateur introuvable")
+            raise NotFoundException("Utilisateur introuvable")
 
         return True
