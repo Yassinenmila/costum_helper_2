@@ -9,7 +9,7 @@ from app.modules.livreures.router import router as livreurs_router
 from app.modules.destinataires.router import router as destinataires_router
 from app.modules.colis.router import router as colis_router
 from app.modules.historique.router import router as historique_router
-
+from app.modules.auth.router import router as auth_router
 from app.core.exceptions import AppException
 from app.core.exception_handlers import (
     app_exception_handler,

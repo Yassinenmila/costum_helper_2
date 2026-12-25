@@ -24,6 +24,11 @@ class User(Base):
         nullable=False
     )
 
+    role: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False
+    )
+
 
     livreur : Mapped["Livreur | None"] = relationship(
         "Livreur",
